@@ -2152,6 +2152,9 @@ def build_service_bill_log_messages(
             messages.append(fee_part)
         elif logistics_label:
             messages.append("双向免物流：" + logistics_label)
+    part_barcode = _clean_log_message(base.get("partBarcode"))
+    if part_barcode and part_barcode != "--":
+        messages.append("备件条码：" + part_barcode)
     if include_custom:
         messages.extend(_service_bill_custom_log_messages(base))
     return messages
@@ -4217,6 +4220,8 @@ def auto_start_and_sync(
         }
     )
 
+    if part_barcode:
+        base["partBarcode"] = part_barcode
     result = {**base, "steps": steps, "startSuccess": start_success}
 
     if write_remark:
