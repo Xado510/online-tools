@@ -1656,7 +1656,7 @@ def is_pending_start_row(row):
     }
 
 
-def query_parts_barcode(
+def _query_parts_barcode_once(
     merchant_order_no,
     jdl_token,
     jdl_cookie="",
@@ -1730,6 +1730,88 @@ def _resolve_service_credentials(jdl_token, jdl_cookie="", client_id=""):
         token = token or JDL_TOKEN
         cookie = cookie or JDL_COOKIE
     return token, cookie
+
+
+def _service_credential_candidates(jdl_token, jdl_cookie="", client_id=""):
+    candidates = []
+    seen = set()
+
+    def add(token, cookie):
+        pair = (str(token or "").strip(), str(cookie or "").strip())
+        if (not pair[0] and not pair[1]) or pair in seen:
+            return
+        seen.add(pair)
+        candidates.append(pair)
+
+    add(*_resolve_service_credentials(jdl_token, jdl_cookie, client_id))
+    if client_id:
+        add(
+            CLIENT_JDL_TOKENS.get(client_id, ""),
+            CLIENT_JDL_COOKIES.get(client_id, ""),
+        )
+    add(JDL_TOKEN, JDL_COOKIE)
+    if not candidates:
+        candidates.append(("", ""))
+    return candidates
+
+
+def _is_service_auth_failure(message):
+    text = str(message or "").strip().lower()
+    if not text:
+        return False
+    return any(
+        marker in text
+        for marker in (
+            "notlogin",
+            "not login",
+            "\u672a\u767b\u5f55",
+            "\u767b\u5f55\u5931\u6548",
+            "\u767b\u5f55\u5df2\u5931\u6548",
+            "\u91cd\u65b0\u767b\u5f55",
+            "\u65e0\u6743\u9650",
+            "\u6ca1\u6709\u6743\u9650",
+            "\u672a\u6388\u6743",
+            "unauthorized",
+        )
+    )
+
+
+def query_parts_barcode(
+    merchant_order_no,
+    jdl_token,
+    jdl_cookie="",
+    client_id="",
+    service_bill_no="",
+    afs_service_bill_no="",
+):
+    global LAST_BARCODE_ERROR
+    candidates = _service_credential_candidates(
+        jdl_token,
+        jdl_cookie,
+        client_id,
+    )
+    last_error = ""
+    for index, (token, cookie) in enumerate(candidates, 1):
+        part_barcode = _query_parts_barcode_once(
+            merchant_order_no,
+            token,
+            cookie,
+            "",
+            service_bill_no,
+            afs_service_bill_no,
+        )
+        if part_barcode:
+            return part_barcode
+        last_error = LAST_BARCODE_ERROR
+        if index >= len(candidates) or not _is_service_auth_failure(last_error):
+            return ""
+        sys.stdout.write(
+            "bridge: mcs credential fallback %d/%d error=%r\n"
+            % (index, len(candidates), last_error)
+        )
+        sys.stdout.flush()
+    LAST_BARCODE_ERROR = last_error or LAST_BARCODE_ERROR
+    return ""
 
 
 def _clean_log_message(text):
